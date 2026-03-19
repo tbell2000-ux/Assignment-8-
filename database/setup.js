@@ -1,90 +1,108 @@
 const { Sequelize, DataTypes } = require('sequelize');
 require('dotenv').config();
 
-// Create Sequelize instance
 const db = new Sequelize({
   dialect: 'sqlite',
-  storage: `database/${process.env.DB_NAME}` || 'database/task_management.db',
-  logging: console.log
+  storage: `database/${process.env.DB_NAME || 'task_management.db'}`,
+  logging: false
 });
 
-// Define Project model
+/* USER MODEL */
+const User = db.define('User', {
+  id: {
+    type: DataTypes.INTEGER,
+    primaryKey: true,
+    autoIncrement: true
+  },
+  username: {
+    type: DataTypes.STRING,
+    allowNull: false
+  },
+  email: {
+    type: DataTypes.STRING,
+    allowNull: false,
+    unique: true
+  },
+  password: {
+    type: DataTypes.STRING,
+    allowNull: false
+  }
+});
+
+/* PROJECT MODEL */
 const Project = db.define('Project', {
-    id: {
-        type: DataTypes.INTEGER,
-        primaryKey: true,
-        autoIncrement: true
-    },
-    name: {
-        type: DataTypes.STRING,
-        allowNull: false
-    },
-    description: {
-        type: DataTypes.TEXT
-    },
-    status: {
-        type: DataTypes.STRING,
-        defaultValue: 'active'
-    },
-    dueDate: {
-        type: DataTypes.DATE
-    },
-    userId: {
-        type: DataTypes.INTEGER,
-        allowNull: false
-    }
+  id: {
+    type: DataTypes.INTEGER,
+    primaryKey: true,
+    autoIncrement: true
+  },
+  name: {
+    type: DataTypes.STRING,
+    allowNull: false
+  },
+  description: DataTypes.TEXT,
+  status: {
+    type: DataTypes.STRING,
+    defaultValue: 'active'
+  },
+  dueDate: DataTypes.DATE,
+  userId: {
+    type: DataTypes.INTEGER,
+    allowNull: false
+  }
 });
 
-// Define Task model
+/* TASK MODEL */
 const Task = db.define('Task', {
-    id: {
-        type: DataTypes.INTEGER,
-        primaryKey: true,
-        autoIncrement: true
-    },
-    title: {
-        type: DataTypes.STRING,
-        allowNull: false
-    },
-    description: {
-        type: DataTypes.TEXT
-    },
-    completed: {
-        type: DataTypes.BOOLEAN,
-        defaultValue: false
-    },
-    priority: {
-        type: DataTypes.STRING,
-        defaultValue: 'medium'
-    },
-    dueDate: {
-        type: DataTypes.DATE
-    },
-    projectId: {
-        type: DataTypes.INTEGER,
-        allowNull: false
-    }
+  id: {
+    type: DataTypes.INTEGER,
+    primaryKey: true,
+    autoIncrement: true
+  },
+  title: {
+    type: DataTypes.STRING,
+    allowNull: false
+  },
+  description: DataTypes.TEXT,
+  completed: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: false
+  },
+  priority: {
+    type: DataTypes.STRING,
+    defaultValue: 'medium'
+  },
+  dueDate: DataTypes.DATE,
+  projectId: {
+    type: DataTypes.INTEGER,
+    allowNull: false
+  }
 });
 
-// Export for use in other files
-module.exports = { db, Project, Task };
+/* RELATIONSHIPS */
+User.hasMany(Project, { foreignKey: 'userId' });
+Project.belongsTo(User, { foreignKey: 'userId' });
 
-// Create database and tables
+Project.hasMany(Task, { foreignKey: 'projectId' });
+Task.belongsTo(Project, { foreignKey: 'projectId' });
+
+module.exports = { db, User, Project, Task };
+
+/* Run setup if file executed directly */
 async function setupDatabase() {
-    try {
-        await db.authenticate();
-        console.log('Connection to database established successfully.');
-        
-        await db.sync({ force: true });
-        console.log('Database and tables created successfully.');
-        
-        await db.close();
-    } catch (error) {
-        console.error('Unable to connect to the database:', error);
-    }
+  try {
+    await db.authenticate();
+    console.log('Connection successful.');
+
+    await db.sync({ force: true });
+    console.log('Tables created successfully.');
+
+    await db.close();
+  } catch (error) {
+    console.error('Setup failed:', error);
+  }
 }
 
-// Run setup if this file is executed directly
 if (require.main === module) {
-    setupDatabase();
+  setupDatabase();
 }

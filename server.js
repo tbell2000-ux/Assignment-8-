@@ -1,5 +1,8 @@
+require('dotenv').config();
 const express = require('express');
-const { db, Project, Task } = require('./database/setup');
+const session = require('express-session');
+const bcrypt = require('bcryptjs');
+const { db, User, Project, Task } = require('./database/setup');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -7,197 +10,137 @@ const PORT = process.env.PORT || 3000;
 // Middleware
 app.use(express.json());
 
+// Session middleware
+app.use(
+  session({
+    secret: 'supersecretkey',
+    resave: false,
+    saveUninitialized: false
+  })
+);
+
+// Simple test route
+app.get('/', (req, res) => {
+  res.send('Server is running! Use Postman for API endpoints.');
+});
+
 // Test database connection
 async function testConnection() {
-    try {
-        await db.authenticate();
-        console.log('Connection to database established successfully.');
-    } catch (error) {
-        console.error('Unable to connect to the database:', error);
-    }
+  try {
+    await db.authenticate();
+    console.log('Connection to database established successfully.');
+  } catch (error) {
+    console.error('Unable to connect to the database:', error);
+  }
 }
-
 testConnection();
 
-// PROJECT ROUTES
 
-// GET /api/projects - Get all projects
-app.get('/api/projects', async (req, res) => {
-    try {
-        const projects = await Project.findAll();
-        res.json(projects);
-    } catch (error) {
-        console.error('Error fetching projects:', error);
-        res.status(500).json({ error: 'Failed to fetch projects' });
-    }
+
+// POST /api/register
+app.post('/api/register', async (req, res) => {
+  try {
+    const { username, email, password } = req.body;
+
+    // Check if email exists
+    const existingUser = await User.findOne({ where: { email } });
+    if (existingUser) return res.status(400).json({ error: 'Email already in use' });
+
+    // Hash password
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    // Create user
+    const user = await User.create({ username, email, password: hashedPassword });
+    res.json({ message: 'User registered successfully', userId: user.id });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Registration failed' });
+  }
 });
 
-// GET /api/projects/:id - Get project by ID
-app.get('/api/projects/:id', async (req, res) => {
-    try {
-        const project = await Project.findByPk(req.params.id);
-        
-        if (!project) {
-            return res.status(404).json({ error: 'Project not found' });
-        }
-        
-        res.json(project);
-    } catch (error) {
-        console.error('Error fetching project:', error);
-        res.status(500).json({ error: 'Failed to fetch project' });
-    }
+// POST /api/login
+app.post('/api/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    const user = await User.findOne({ where: { email } });
+    if (!user) return res.status(401).json({ error: 'Invalid email or password' });
+
+    const match = await bcrypt.compare(password, user.password);
+    if (!match) return res.status(401).json({ error: 'Invalid email or password' });
+
+    // Create session
+    req.session.userId = user.id;
+    req.session.username = user.username;
+
+    res.json({ message: 'Login successful' });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Login failed' });
+  }
 });
 
-// POST /api/projects - Create new project
-app.post('/api/projects', async (req, res) => {
-    try {
-        const { name, description, status, dueDate } = req.body;
-        
-        const newProject = await Project.create({
-            name,
-            description,
-            status,
-            dueDate
-        });
-        
-        res.status(201).json(newProject);
-    } catch (error) {
-        console.error('Error creating project:', error);
-        res.status(500).json({ error: 'Failed to create project' });
-    }
+// POST /api/logout
+app.post('/api/logout', (req, res) => {
+  req.session.destroy(err => {
+    if (err) return res.status(500).json({ error: 'Logout failed' });
+    res.json({ message: 'Logout successful' });
+  });
 });
 
-// PUT /api/projects/:id - Update existing project
-app.put('/api/projects/:id', async (req, res) => {
-    try {
-        const { name, description, status, dueDate } = req.body;
-        
-        const [updatedRowsCount] = await Project.update(
-            { name, description, status, dueDate },
-            { where: { id: req.params.id } }
-        );
-        
-        if (updatedRowsCount === 0) {
-            return res.status(404).json({ error: 'Project not found' });
-        }
-        
-        const updatedProject = await Project.findByPk(req.params.id);
-        res.json(updatedProject);
-    } catch (error) {
-        console.error('Error updating project:', error);
-        res.status(500).json({ error: 'Failed to update project' });
-    }
+/* ======================
+   AUTH MIDDLEWARE
+====================== */
+function authMiddleware(req, res, next) {
+  if (!req.session.userId) {
+    return res.status(401).json({ error: 'Unauthorized: please log in' });
+  }
+  req.userId = req.session.userId;
+  next();
+}
+
+
+
+// GET all projects for logged-in user
+app.get('/api/projects', authMiddleware, async (req, res) => {
+  try {
+    const projects = await Project.findAll({ where: { userId: req.userId } });
+    res.json(projects);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Failed to fetch projects' });
+  }
 });
 
-// DELETE /api/projects/:id - Delete project
-app.delete('/api/projects/:id', async (req, res) => {
-    try {
-        const deletedRowsCount = await Project.destroy({
-            where: { id: req.params.id }
-        });
-        
-        if (deletedRowsCount === 0) {
-            return res.status(404).json({ error: 'Project not found' });
-        }
-        
-        res.json({ message: 'Project deleted successfully' });
-    } catch (error) {
-        console.error('Error deleting project:', error);
-        res.status(500).json({ error: 'Failed to delete project' });
-    }
+// POST new project for logged-in user
+app.post('/api/projects', authMiddleware, async (req, res) => {
+  try {
+    const { name, description, status, dueDate } = req.body;
+    const project = await Project.create({ name, description, status, dueDate, userId: req.userId });
+    res.status(201).json(project);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Failed to create project' });
+  }
 });
 
-// TASK ROUTES
 
-// GET /api/tasks - Get all tasks
-app.get('/api/tasks', async (req, res) => {
-    try {
-        const tasks = await Task.findAll();
-        res.json(tasks);
-    } catch (error) {
-        console.error('Error fetching tasks:', error);
-        res.status(500).json({ error: 'Failed to fetch tasks' });
-    }
+
+// GET all tasks
+app.get('/api/tasks', authMiddleware, async (req, res) => {
+  try {
+    const tasks = await Task.findAll();
+    res.json(tasks);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Failed to fetch tasks' });
+  }
 });
 
-// GET /api/tasks/:id - Get task by ID
-app.get('/api/tasks/:id', async (req, res) => {
-    try {
-        const task = await Task.findByPk(req.params.id);
-        
-        if (!task) {
-            return res.status(404).json({ error: 'Task not found' });
-        }
-        
-        res.json(task);
-    } catch (error) {
-        console.error('Error fetching task:', error);
-        res.status(500).json({ error: 'Failed to fetch task' });
-    }
-});
+// Other task CRUD routes can also use authMiddleware...
 
-// POST /api/tasks - Create new task
-app.post('/api/tasks', async (req, res) => {
-    try {
-        const { title, description, completed, priority, dueDate, projectId } = req.body;
-        
-        const newTask = await Task.create({
-            title,
-            description,
-            completed,
-            priority,
-            dueDate,
-            projectId
-        });
-        
-        res.status(201).json(newTask);
-    } catch (error) {
-        console.error('Error creating task:', error);
-        res.status(500).json({ error: 'Failed to create task' });
-    }
-});
-
-// PUT /api/tasks/:id - Update existing task
-app.put('/api/tasks/:id', async (req, res) => {
-    try {
-        const { title, description, completed, priority, dueDate, projectId } = req.body;
-        
-        const [updatedRowsCount] = await Task.update(
-            { title, description, completed, priority, dueDate, projectId },
-            { where: { id: req.params.id } }
-        );
-        
-        if (updatedRowsCount === 0) {
-            return res.status(404).json({ error: 'Task not found' });
-        }
-        
-        const updatedTask = await Task.findByPk(req.params.id);
-        res.json(updatedTask);
-    } catch (error) {
-        console.error('Error updating task:', error);
-        res.status(500).json({ error: 'Failed to update task' });
-    }
-});
-
-// DELETE /api/tasks/:id - Delete task
-app.delete('/api/tasks/:id', async (req, res) => {
-    try {
-        const deletedRowsCount = await Task.destroy({
-        where: { id: req.params.id }
-        });
-        
-        if (deletedRowsCount === 0) {
-            return res.status(404).json({ error: 'Task not found' });
-        }
-        
-        res.json({ message: 'Task deleted successfully' });
-    } catch (error) {
-        console.error('Error deleting task:', error);
-        res.status(500).json({ error: 'Failed to delete task' });
-    }
-});
-
-// Start server
+/* ======================
+   START SERVER
+====================== */
 app.listen(PORT, () => {
-    console.log(`Server running on port http://localhost:${PORT}`);
+  console.log(`Server running on http://localhost:${PORT}`);
 });
